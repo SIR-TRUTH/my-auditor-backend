@@ -1,0 +1,1 @@
+-- Baseline for the existing Supabase database. Preserve existing Inventory table.

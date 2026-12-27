@@ -1,18 +1,96 @@
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 generator client {
   provider = "prisma-client-js"
 }
 
+// ==========================================
+// USER ACCOUNTS
+// ==========================================
+
+model User {
+  id              String    @id @default(uuid())
+  fullName        String
+  email           String    @unique
+  phone           String?
+  passwordHash    String
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  emailVerifications EmailVerification[]
+  sessions           Session[]
+  memberships        BusinessMembership[]
+}
+
+// ==========================================
+// EMAIL VERIFICATION
+// ==========================================
+
+model EmailVerification {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ==========================================
+// LOGIN SESSIONS
+// ==========================================
+
+model Session {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ==========================================
+// BUSINESS MEMBERSHIP
+// ==========================================
+
+model BusinessMembership {
+  id         String   @id @default(uuid())
+  userId     String
+  businessId String
+  role       String   @default("OWNER")
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+}
+
+// ==========================================
+// BUSINESS
+// ==========================================
+
 model Business {
-  id             String              @id @default(uuid())
-  name           String
-  industry       String?
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
+  id        String   @id @default(uuid())
+  name      String
+  industry  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   products       Product[]
   branches       Branch[]
   purchases      Purchase[]
@@ -22,51 +100,67 @@ model Business {
   movements      InventoryMovement[]
   transactions   Transaction[]
   journalEntries JournalEntry[]
+
+  memberships BusinessMembership[]
 }
+
+// ==========================================
+// BRANCH
+// ==========================================
 
 model Branch {
-  id         String              @id @default(uuid())
+  id         String   @id @default(uuid())
   businessId String
-  business   Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   name       String
-  createdAt  DateTime            @default(now())
-  updatedAt  DateTime            @updatedAt
-  products   Product[]
-  movements  InventoryMovement[]
-  purchases  Purchase[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  products  Product[]
+  movements InventoryMovement[]
+  purchases Purchase[]
 }
 
+// ==========================================
+// PRODUCTS
+// ==========================================
+
 model Product {
-  id               String              @id @default(uuid())
+  id               String   @id @default(uuid())
   businessId       String
-  business         Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business         Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   branchId         String?
-  branch           Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch           Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
   name             String
-  sku              String              @default("DEFAULT-SKU")
-  category         String?             @default("Finished Goods")
-  quantity         Float               @default(0)
-  stock            Float               @default(0)
-  stockLevel       Float               @default(0)
-  minStockLevel    Float               @default(0)
-  costPrice        Float               @default(0)
-  unitCost         Float               @default(0)
-  sellingPrice     Float               @default(0)
-  unitPrice        Float               @default(0)
-  price            Float               @default(0)
-  wac              Float               @default(0)
-  unitsPerCarton   Int                 @default(1)
-  totalUnitsBought Float               @default(0)
-  totalUnitsSold   Float               @default(0)
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
-  movements        InventoryMovement[]
-  saleItems        SaleItem[]
-  purchaseItems    PurchaseItem[]
-  stockChecks      StockCheck[]
+  sku              String   @default("DEFAULT-SKU")
+  category         String?  @default("Finished Goods")
+  quantity         Float    @default(0)
+  stock            Float    @default(0)
+  stockLevel       Float    @default(0)
+  minStockLevel    Float    @default(0)
+  costPrice        Float    @default(0)
+  unitCost         Float    @default(0)
+  sellingPrice     Float    @default(0)
+  unitPrice        Float    @default(0)
+  price            Float    @default(0)
+  wac              Float    @default(0)
+  unitsPerCarton   Int      @default(1)
+  totalUnitsBought Float    @default(0)
+  totalUnitsSold   Float    @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  movements     InventoryMovement[]
+  saleItems     SaleItem[]
+  purchaseItems PurchaseItem[]
+  stockChecks   StockCheck[]
 
   @@unique([businessId, sku])
 }
+
+// ==========================================
+// INVENTORY MOVEMENTS
+// ==========================================
 
 model InventoryMovement {
   id          String   @id @default(uuid())
@@ -76,7 +170,7 @@ model InventoryMovement {
   branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
   productId   String
   product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  type        String   
+  type        String
   quantity    Float
   unitCost    Float    @default(0)
   referenceId String?
@@ -84,19 +178,24 @@ model InventoryMovement {
   createdAt   DateTime @default(now())
 }
 
+// ==========================================
+// PURCHASES
+// ==========================================
+
 model Purchase {
-  id          String         @id @default(uuid())
+  id          String   @id @default(uuid())
   businessId  String
-  business    Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   branchId    String?
-  branch      Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
   supplierId  String?
   reference   String?
-  status      String?        @default("PAID")
-  totalAmount Float          @default(0)
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
-  items       PurchaseItem[]
+  status      String?  @default("PAID")
+  totalAmount Float    @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  items PurchaseItem[]
 }
 
 model PurchaseItem {
@@ -110,40 +209,53 @@ model PurchaseItem {
   subtotal   Float    @default(0)
 }
 
+// ==========================================
+// SALES
+// ==========================================
+
 model Sale {
-  id          String     @id @default(uuid())
+  id          String   @id @default(uuid())
   businessId  String
-  business    Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  totalAmount Float      @default(0)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
-  items       SaleItem[]
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  totalAmount Float    @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  items SaleItem[]
 }
 
 model SaleItem {
-  id        String   @id @default(uuid())
+  id        String  @id @default(uuid())
   saleId    String
-  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale      Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
   productId String
-  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
   quantity  Float
-  unitPrice Float    @default(0)
-  unitCost  Float    @default(0)
-  subtotal  Float    @default(0)
+  unitPrice Float   @default(0)
+  unitCost  Float   @default(0)
+  subtotal  Float   @default(0)
 }
+
+// ==========================================
+// AUDIT FINDINGS
+// ==========================================
 
 model AuditFinding {
   id          String   @id @default(uuid())
   businessId  String
   business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   title       String   @default("Audit Notice")
-  severity    String   
+  severity    String
   description String
   ruleType    String?
   amount      Float    @default(0)
-  actionable  String?  
+  actionable  String?
   createdAt   DateTime @default(now())
 }
+
+// ==========================================
+// STOCK CHECKS
+// ==========================================
 
 model StockCheck {
   id               String   @id @default(uuid())
@@ -160,12 +272,16 @@ model StockCheck {
   createdAt        DateTime @default(now())
 }
 
+// ==========================================
+// FINANCIAL TRANSACTIONS
+// ==========================================
+
 model Transaction {
   id              String   @id @default(uuid())
   businessId      String
-  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   amount          Float    @default(0)
-  type            String   
+  type            String
   status          String?  @default("COMPLETED")
   source          String?  @default("MANUAL")
   reference       String?
@@ -174,6 +290,10 @@ model Transaction {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 }
+
+// ==========================================
+// ACCOUNTING JOURNAL
+// ==========================================
 
 model JournalEntry {
   id            String   @id @default(uuid())

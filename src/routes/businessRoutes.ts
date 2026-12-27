@@ -1,190 +1,353 @@
 import { Router, Request, Response } from "express";
 import { PrismaClient } from "@prisma/client";
+import { requireAuth } from "../middleware/requireAuth";
 
 const router = Router();
 const prisma = new PrismaClient();
 
+// All business routes require authentication.
+router.use(requireAuth);
+
+// Check whether a user belongs to a business.
+async function getMembership(
+  userId: string,
+  businessId: string
+) {
+  return prisma.businessMembership.findUnique({
+    where: {
+      userId_businessId: {
+        userId,
+        businessId,
+      },
+    },
+  });
+}
+
 // REGISTER BUSINESS AND FIRST BRANCH
-router.post("/register", async (req: Request, res: Response) => {
-try {
-const {
-businessName,
-industry,
-branchName,
-} = req.body;
+router.post(
+  "/register",
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.userId;
 
-if (!businessName || !String(businessName).trim()) {
-  return res.status(400).json({
-    message: "Business name is required.",
-  });
-}
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
 
-const business = await prisma.$transaction(async (tx) => {
-  const newBusiness = await tx.business.create({
-    data: {
-      name: String(businessName).trim(),
-      industry: industry || "Retail",
-    },
-  });
+      const {
+        businessName,
+        industry,
+        branchName,
+      } = req.body;
 
-  const newBranch = await tx.branch.create({
-    data: {
-      businessId: newBusiness.id,
-      name: branchName
-        ? String(branchName).trim()
-        : "Main Branch",
-    },
-  });
+      if (
+        typeof businessName !== "string" ||
+        !businessName.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Business name is required.",
+        });
+      }
 
-  return {
-    business: newBusiness,
-    branch: newBranch,
-  };
-});
+      if (
+        businessName.trim().length > 150
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Business name cannot exceed 150 characters.",
+        });
+      }
 
-return res.status(201).json({
-  success: true,
-  message: "Business and branch created successfully.",
-  businessId: business.business.id,
-  branchId: business.branch.id,
-  business: business.business,
-  branch: business.branch,
-});
+      const cleanBranchName =
+        typeof branchName === "string" && branchName.trim()
+          ? branchName.trim()
+          : "Main Branch";
 
-} catch (error: any) {
-console.error("Business registration error:", error);
+      if (cleanBranchName.length > 150) {
+        return res.status(400).json({
+          success: false,
+          message: "Branch name cannot exceed 150 characters.",
+        });
+      }
 
-return res.status(500).json({
-  success: false,
-  message: error.message || "Failed to register business.",
-});
+      const cleanIndustry =
+        typeof industry === "string" && industry.trim()
+          ? industry.trim()
+          : "Retail";
 
-}
-});
+      const result = await prisma.$transaction(async (tx) => {
+        const business = await tx.business.create({
+          data: {
+            name: businessName.trim(),
+            industry: cleanIndustry,
+          },
+        });
+
+        const branch = await tx.branch.create({
+          data: {
+            businessId: business.id,
+            name: cleanBranchName,
+          },
+        });
+
+        const membership =
+          await tx.businessMembership.create({
+            data: {
+              userId,
+              businessId: business.id,
+              role: "OWNER",
+            },
+          });
+
+        return {
+          business,
+          branch,
+          membership,
+        };
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: "Business and branch created successfully.",
+        businessId: result.business.id,
+        branchId: result.branch.id,
+        business: result.business,
+        branch: result.branch,
+        membership: {
+          role: result.membership.role,
+        },
+      });
+    } catch (error) {
+      console.error("Business registration error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to register business.",
+      });
+    }
+  }
+);
 
 // FETCH ALL BRANCHES BELONGING TO A BUSINESS
-router.get("/:businessId/branches", async (req: Request, res: Response) => {
-try {
-const { businessId } = req.params;
+router.get(
+  "/:businessId/branches",
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.userId;
+      const { businessId } = req.params;
 
-const branches = await prisma.branch.findMany({
-  where: { businessId },
-  orderBy: { createdAt: "asc" },
-});
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
 
-return res.status(200).json(branches);
+      const membership = await getMembership(
+        userId,
+        businessId
+      );
 
-} catch (error) {
-console.error("Branch retrieval error:", error);
+      if (!membership) {
+        return res.status(404).json({
+          success: false,
+          message: "Business not found or access denied.",
+        });
+      }
 
-return res.status(500).json({
-  message: "Failed to retrieve branches.",
-});
+      const branches = await prisma.branch.findMany({
+        where: {
+          businessId,
+        },
+        orderBy: {
+          createdAt: "asc",
+        },
+      });
 
-}
-});
+      return res.status(200).json({
+        success: true,
+        branches,
+      });
+    } catch (error) {
+      console.error("Branch retrieval error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to retrieve branches.",
+      });
+    }
+  }
+);
 
 // CREATE ADDITIONAL BRANCH
-router.post("/:businessId/branches", async (req: Request, res: Response) => {
-try {
-const { businessId } = req.params;
-const { branchName } = req.body;
+router.post(
+  "/:businessId/branches",
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.userId;
+      const { businessId } = req.params;
+      const { branchName } = req.body;
 
-if (!branchName || !String(branchName).trim()) {
-  return res.status(400).json({
-    message: "Branch name is required.",
-  });
-}
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
 
-const business = await prisma.business.findUnique({
-  where: { id: businessId },
-});
+      if (
+        typeof branchName !== "string" ||
+        !branchName.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Branch name is required.",
+        });
+      }
 
-if (!business) {
-  return res.status(404).json({
-    message: "Business not found.",
-  });
-}
+      if (branchName.trim().length > 150) {
+        return res.status(400).json({
+          success: false,
+          message: "Branch name cannot exceed 150 characters.",
+        });
+      }
 
-const branch = await prisma.branch.create({
-  data: {
-    businessId,
-    name: String(branchName).trim(),
-  },
-});
+      const membership = await getMembership(
+        userId,
+        businessId
+      );
 
-return res.status(201).json({
-  success: true,
-  branch,
-});
+      if (!membership) {
+        return res.status(404).json({
+          success: false,
+          message: "Business not found or access denied.",
+        });
+      }
 
-} catch (error) {
-console.error("Branch creation error:", error);
+      if (
+        membership.role !== "OWNER" &&
+        membership.role !== "ADMIN"
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to create branches.",
+        });
+      }
 
-return res.status(500).json({
-  message: "Failed to create branch.",
-});
+      const branch = await prisma.branch.create({
+        data: {
+          businessId,
+          name: branchName.trim(),
+        },
+      });
 
-}
-});
+      return res.status(201).json({
+        success: true,
+        message: "Branch created successfully.",
+        branch,
+      });
+    } catch (error) {
+      console.error("Branch creation error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to create branch.",
+      });
+    }
+  }
+);
 
 // FETCH BUSINESS DASHBOARD DATA
-router.get("/:businessId/dashboard", async (req: Request, res: Response) => {
-try {
-const { businessId } = req.params;
+router.get(
+  "/:businessId/dashboard",
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.userId;
+      const { businessId } = req.params;
 
-const business = await prisma.business.findUnique({
-  where: { id: businessId },
-  include: {
-    products: true,
-    auditFindings: {
-      orderBy: { createdAt: "desc" },
-    },
-  },
-});
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
 
-if (!business) {
-  return res.status(404).json({
-    message: "Business profile not found.",
-  });
-}
+      const membership = await getMembership(
+        userId,
+        businessId
+      );
 
-const totalAlerts = business.auditFindings.length;
+      if (!membership) {
+        return res.status(404).json({
+          success: false,
+          message: "Business not found or access denied.",
+        });
+      }
 
-const criticalAlerts = business.auditFindings.filter(
-  (finding) => finding.severity === "CRITICAL"
-).length;
+      const business = await prisma.business.findUnique({
+        where: {
+          id: businessId,
+        },
+        include: {
+          products: true,
+          auditFindings: {
+            orderBy: {
+              createdAt: "desc",
+            },
+          },
+        },
+      });
 
-return res.status(200).json({
-  businessName: business.name,
-  industry: business.industry,
-  executiveSummary:
-    "Business onboarded successfully! Process POS sales data or run on-demand inventory audits to inspect store operations.",
-  summary: {
-    totalRevenue: 0,
-    totalExpenses: 0,
-    netProfit: 0,
-    profitMargin: "0.0%",
-    status: "Live",
-  },
-  auditAlerts: {
-    totalAlerts,
-    criticalAlerts,
-    recentFindings: business.auditFindings,
-  },
-  inventory: {
-    totalTrackedProducts: business.products.length,
-  },
-});
+      if (!business) {
+        return res.status(404).json({
+          success: false,
+          message: "Business profile not found.",
+        });
+      }
 
-} catch (error) {
-console.error("Dashboard endpoint error:", error);
+      const totalAlerts = business.auditFindings.length;
 
-return res.status(500).json({
-  message: "Internal server error.",
-});
+      const criticalAlerts =
+        business.auditFindings.filter(
+          (finding) => finding.severity === "CRITICAL"
+        ).length;
 
-}
-});
+      return res.status(200).json({
+        success: true,
+        businessName: business.name,
+        industry: business.industry,
+        role: membership.role,
+        executiveSummary:
+          "Business onboarded successfully! Process POS sales data or run on-demand inventory audits to inspect store operations.",
+        summary: {
+          totalRevenue: 0,
+          totalExpenses: 0,
+          netProfit: 0,
+          profitMargin: "0.0%",
+          status: "Live",
+        },
+        auditAlerts: {
+          totalAlerts,
+          criticalAlerts,
+          recentFindings: business.auditFindings,
+        },
+        inventory: {
+          totalTrackedProducts: business.products.length,
+        },
+      });
+    } catch (error) {
+      console.error("Dashboard endpoint error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Unable to retrieve business dashboard.",
+      });
+    }
+  }
+);
 
 export default router;
